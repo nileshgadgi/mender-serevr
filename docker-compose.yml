@@ -1,0 +1,264 @@
+name: mender
+include:
+  - path: compose/docker-compose.seaweedfs.yml
+
+services:
+  create-artifact-worker:
+    build:
+      context: .
+      dockerfile: ./backend/services/create-artifact-worker/Dockerfile
+    image: ${MENDER_IMAGE_REGISTRY:-docker.io}/${MENDER_IMAGE_REPOSITORY:-mendersoftware}/create-artifact-worker:${MENDER_IMAGE_TAG:-latest}
+    restart: on-failure:3
+    depends_on:
+      - workflows
+    environment:
+      CREATE_ARTIFACT_SKIPVERIFY: "true"
+      WORKFLOWS_MONGO_URL: "mongodb://mongo"
+      WORKFLOWS_NATS_URI: "nats://nats"
+
+  deployments:
+    build:
+      context: .
+      dockerfile: ./backend/services/deployments/Dockerfile
+    image: ${MENDER_IMAGE_REGISTRY:-docker.io}/${MENDER_IMAGE_REPOSITORY:-mendersoftware}/deployments:${MENDER_IMAGE_TAG:-latest}
+    restart: on-failure:3
+    command: [server, --automigrate]
+    depends_on:
+      mongo:
+        condition: service_started
+      s3:
+        condition: service_healthy
+    environment:
+      DEPLOYMENTS_PRESIGN_URL_HOSTNAME: "localhost:8787"
+      DEPLOYMENTS_PRESIGN_SECRET: "aW5zZWN1cmUgc2VjcmV0"
+      DEPLOYMENTS_INVENTORY_ADDR: http://inventory:8080
+      DEPLOYMENTS_MENDER_WORKFLOWS: http://workflows:8080
+      DEPLOYMENTS_MONGO_URL: "mongodb://mongo"
+      DEPLOYMENTS_STORAGE_BUCKET: "mender"
+      DEPLOYMENTS_AWS_URI: "http://s3:8080"
+      DEPLOYMENTS_AWS_EXTERNAL_URI: "http://localhost:8787/mender"
+      DEPLOYMENTS_AWS_AUTH_KEY: "${MENDER_ACCESS_KEY_ID:-mender}"
+      DEPLOYMENTS_AWS_AUTH_SECRET: "${MENDER_SECRET_ACCESS_KEY:-thisisnotsecure}"
+    networks:
+      default:
+        aliases: [mender-deployments]
+
+  deviceauth:
+    build:
+      context: .
+      dockerfile: ./backend/services/deviceauth/Dockerfile
+    image: ${MENDER_IMAGE_REGISTRY:-docker.io}/${MENDER_IMAGE_REPOSITORY:-mendersoftware}/deviceauth:${MENDER_IMAGE_TAG:-latest}
+    restart: on-failure:3
+    command: [server, --automigrate]
+    depends_on:
+      - mongo
+    environment:
+      DEVICEAUTH_INVENTORY_ADDR: http://inventory:8080
+      DEVICEAUTH_ORCHESTRATOR_ADDR: http://workflows:8080
+      DEVICEAUTH_MONGO: "mongodb://mongo"
+      DEVICEAUTH_SERVER_PRIV_KEY_PATH: "/etc/deviceauth/private.pem"
+    volumes:
+      - ./compose/config/mender.pem:/etc/deviceauth/private.pem
+
+    networks:
+      default:
+        aliases: [mender-deviceauth]
+
+  deviceconfig:
+    build:
+      context: .
+      dockerfile: ./backend/services/deviceconfig/Dockerfile
+    image: ${MENDER_IMAGE_REGISTRY:-docker.io}/${MENDER_IMAGE_REPOSITORY:-mendersoftware}/deviceconfig:${MENDER_IMAGE_TAG:-latest}
+    restart: on-failure:3
+    command: [server, --automigrate]
+    environment:
+      DEVICECONFIG_INVENTORY_URI: http://inventory:8080
+      DEVICECONFIG_WORKFLOWS_URL: http://workflows:8080
+      DEVICECONFIG_MONGO_URL: "mongodb://mongo"
+    depends_on:
+      - mongo
+    networks:
+      default:
+        aliases: [mender-deviceconfig]
+
+  deviceconnect:
+    build:
+      context: .
+      dockerfile: ./backend/services/deviceconnect/Dockerfile
+    image: ${MENDER_IMAGE_REGISTRY:-docker.io}/${MENDER_IMAGE_REPOSITORY:-mendersoftware}/deviceconnect:${MENDER_IMAGE_TAG:-latest}
+    restart: on-failure:3
+    command: [server, --automigrate]
+    depends_on:
+      - mongo
+      - nats
+    environment:
+      DEVICECONNECT_INVENTORY_URI: http://inventory:8080
+      DEVICECONNECT_WORKFLOWS_URL: http://workflows:8080
+      DEVICECONNECT_MONGO_URL: "mongodb://mongo"
+      DEVICECONNECT_NATS_URL: "mongodb://mongo"
+    networks:
+      default:
+        aliases: [mender-deviceconnect]
+
+  gui:
+    image: ${MENDER_IMAGE_REGISTRY:-docker.io}/${MENDER_IMAGE_REPOSITORY:-mendersoftware}/gui:${MENDER_IMAGE_TAG:-latest}
+    build:
+      context: ./frontend
+    restart: on-failure:3
+    environment:
+      HAVE_AUDITLOGS: "0"
+      HAVE_DELTA_PROGRESS: "0"
+      HAVE_DEVICECONFIG: "1"
+      HAVE_DEVICECONNECT: "1"
+      HAVE_ENTERPRISE: "0"
+      HAVE_MONITOR: "0"
+      HAVE_MULTITENANT: "0"
+    networks:
+      default:
+        aliases: [mender-gui]
+
+  inventory:
+    build:
+      context: .
+      dockerfile: ./backend/services/inventory/Dockerfile
+    image: ${MENDER_IMAGE_REGISTRY:-docker.io}/${MENDER_IMAGE_REPOSITORY:-mendersoftware}/inventory:${MENDER_IMAGE_TAG:-latest}
+    restart: on-failure:3
+    command: [server, --automigrate]
+    depends_on:
+      - mongo
+    environment:
+      INVENTORY_DEVICEMONITOR_ADDR: http://devicemonitor:8080
+      INVENTORY_ORCHESTRATOR_ADDR: http://workflows:8080
+      INVENTORY_MONGO: mongodb://mongo
+      INVENTORY_NATS_URI: "nats://nats"
+
+    networks:
+      default:
+        aliases: [mender-inventory]
+
+  iot-manager:
+    build:
+      context: .
+      dockerfile: ./backend/services/iot-manager/Dockerfile
+    image: ${MENDER_IMAGE_REGISTRY:-docker.io}/${MENDER_IMAGE_REPOSITORY:-mendersoftware}/iot-manager:${MENDER_IMAGE_TAG:-latest}
+    restart: on-failure:3
+    command: [server, --automigrate]
+    depends_on:
+      - mongo
+    environment:
+      IOT_MANAGER_DEVICEAUTH_URL: "http://deviceauth:8080"
+      IOT_MANAGER_WORKFLOWS_URL: "http://workflows:8080"
+      IOT_MANAGER_MONGO_URL: "mongodb://mongo"
+      IOT_MANAGER_NATS_URI: "nats://nats"
+    networks:
+      default:
+        aliases: [mender-iot-manager]
+
+  useradm:
+    build:
+      context: .
+      dockerfile: ./backend/services/useradm/Dockerfile
+    image: ${MENDER_IMAGE_REGISTRY:-docker.io}/${MENDER_IMAGE_REPOSITORY:-mendersoftware}/useradm:${MENDER_IMAGE_TAG:-latest}
+    restart: on-failure:3
+    command: [server, --automigrate]
+    depends_on:
+      - mongo
+    environment:
+      USERADM_MONGO: "mongodb://mongo"
+      USERADM_SERVER_PRIV_KEY_PATH: "/etc/useradm/private.pem"
+    networks:
+      default:
+        aliases: [mender-useradm]
+    volumes:
+      - ./compose/config/mender.pem:/etc/useradm/private.pem
+
+  workflows-worker:
+    build:
+      context: .
+      dockerfile: ./backend/services/workflows/Dockerfile
+    image: ${MENDER_IMAGE_REGISTRY:-docker.io}/${MENDER_IMAGE_REPOSITORY:-mendersoftware}/workflows:${MENDER_IMAGE_TAG:-latest}
+    restart: on-failure:3
+    command: ["worker"]
+    depends_on:
+      - workflows
+    environment:
+      WORKFLOWS_MONGO_URL: "mongodb://mongo"
+      WORKFLOWS_NATS_URI: "nats://nats"
+      DEPLOYMENTS_ADDR: deployments:8080
+      DEVICEAUTH_ADDR: deviceauth:8080
+      DEVICECONFIG_ADDR: deviceconfig:8080
+      DEVICECONNECT_ADDR: deviceconnect:8080
+      INVENTORY_ADDR: inventory:8080
+      IOT_MANAGER_ADDR: iot-manager:8080
+      USERADM_ADDR: useradm:8080
+      WORKFLOWS_SERVER_ADDR: workflows:8080
+      WOKRFLOWS_MENDER_URL: http://localhost:8787
+      HAVE_DEVICECONFIG: "1"
+
+  workflows:
+    build:
+      context: .
+      dockerfile: ./backend/services/workflows/Dockerfile
+    image: ${MENDER_IMAGE_REGISTRY:-docker.io}/${MENDER_IMAGE_REPOSITORY:-mendersoftware}/workflows:${MENDER_IMAGE_TAG:-latest}
+    restart: on-failure:3
+    command: [server, --automigrate]
+    depends_on:
+      - mongo
+      - nats
+    environment:
+      WORKFLOWS_MONGO_URL: "mongodb://mongo"
+      WORKFLOWS_NATS_URI: "nats://nats"
+    networks:
+      default:
+        aliases: [mender-workflows]
+  nginx-proxy:
+    image: nginx:alpine
+    ports:
+      - "8787:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - gui
+      - useradm
+      - deployments
+      - deviceauth
+      - deviceconfig
+      - deviceconnect
+      - inventory
+      - iot-manager
+      - s3
+    networks:
+      default:
+        aliases:
+          - docker.mender.io
+          - s3.docker.mender.io
+
+  mongo:
+    image: mongo:7.0
+    ulimits:
+      nofile:
+        soft: 64000
+        hard: 64000
+    volumes:
+      - mongo:/data/db
+    networks:
+      default:
+        aliases: [mender-mongo]
+
+  nats:
+    image: nats:2.10
+    command: [-js]
+    networks:
+      default:
+        aliases: [mender-nats]
+
+  client:
+    image: mendersoftware/mender-client-qemu:mender-master
+    scale: 0
+    privileged: true
+    environment:
+      SERVER_URL: "${SERVER_URL:-http://localhost:8787}"
+      TENANT_TOKEN: "${TENANT_TOKEN:-}"
+
+volumes:
+  mongo: {}

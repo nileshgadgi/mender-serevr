@@ -1,0 +1,13 @@
+{
+  "extends": "@northern.tech/typescript-config/react-app.json",
+  "compilerOptions": {
+    "moduleResolution": "node",
+    "baseUrl": ".",
+    "paths": {
+      "@northern.tech/store/*": ["src/js/store/*"],
+      // should be removed once utils package is published
+      "@northern.tech/common-ui/*": ["src/js/common-ui/*"],
+      "@northern.tech/helptips/*": ["src/js/helptips/*"]
+    }
+  }
+}
